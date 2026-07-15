@@ -6,7 +6,6 @@ use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -48,18 +47,21 @@ class TenantManager
         }
     }
 
-    public function setSearchPath(string $schema): void
+    /**
+     * @param  bool  $reconnect  Reconnect when spawning Artisan/migrate so config search_path is applied fresh.
+     */
+    public function setSearchPath(string $schema, bool $reconnect = false): void
     {
         $this->validateSchemaName($schema);
 
         config(['database.connections.pgsql.search_path' => $schema]);
 
-        DB::purge('pgsql');
-        DB::reconnect('pgsql');
+        if ($reconnect) {
+            DB::purge('pgsql');
+            DB::reconnect('pgsql');
+        }
 
-        DB::connection('pgsql')->statement(
-            'SET search_path TO "'.$schema.'", public'
-        );
+        DB::connection('pgsql')->statement('SET search_path TO "'.$schema.'"');
     }
 
     public function createTenant(array $data): Tenant
@@ -71,6 +73,8 @@ class TenantManager
             throw new InvalidArgumentException("Schema name [{$schema}] is reserved.");
         }
 
+        $this->useCentral();
+
         $tenant = Tenant::create([
             'name' => $data['name'],
             'schema_name' => $schema,
@@ -80,9 +84,9 @@ class TenantManager
         try {
             $this->provisionSchema($tenant, $data);
         } catch (\Throwable $e) {
+            $this->useCentral();
             $this->dropSchema($schema);
             $tenant->delete();
-            $this->useCentral();
 
             throw $e;
         }
@@ -98,6 +102,7 @@ class TenantManager
 
         DB::connection('pgsql')->statement('CREATE SCHEMA IF NOT EXISTS "'.$schema.'"');
 
+        // Keep the same PDO connection so CREATE SCHEMA remains visible inside DB transactions.
         $this->setSearchPath($schema);
 
         Artisan::call('migrate', [
@@ -106,10 +111,13 @@ class TenantManager
             '--force' => true,
         ]);
 
+        // Migrator may leave search_path stale after internal reconnects.
+        $this->setSearchPath($schema);
+
         User::query()->create([
             'name' => $data['admin_name'] ?? 'Tenant Admin',
             'email' => $data['admin_email'] ?? $schema.'@example.com',
-            'password' => Hash::make($data['admin_password'] ?? 'password'),
+            'password' => $data['admin_password'] ?? 'password',
             'email_verified_at' => now(),
         ]);
     }
