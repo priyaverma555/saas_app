@@ -3,63 +3,73 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Tenant;
+use App\Services\TenantManager;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+use Illuminate\View\View;
 
 class TenantController extends Controller
 {
-    /**
-     * Display a listing of the resource.
-     */
-    public function index()
+    public function __construct(protected TenantManager $tenants) {}
+
+    public function index(): View
     {
-        //
+        return view('admin.tenants.index', [
+            'tenants' => Tenant::latest()->paginate(10),
+        ]);
     }
 
-    /**
-     * Show the form for creating a new resource.
-     */
-    public function create()
+    public function create(): View
     {
-        //
+        return view('admin.tenants.create');
     }
 
-    /**
-     * Store a newly created resource in storage.
-     */
-    public function store(Request $request)
+    public function store(Request $request): RedirectResponse
     {
-        //
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'schema_name' => [
+                'required',
+                'string',
+                'max:31',
+                'regex:/^[a-z][a-z0-9_]{1,30}$/',
+                Rule::unique('tenants', 'schema_name'),
+                Rule::notIn(['public', 'information_schema', 'pg_catalog', 'pg_toast']),
+            ],
+            'admin_name' => ['required', 'string', 'max:255'],
+            'admin_email' => ['required', 'email', 'max:255'],
+            'admin_password' => ['required', 'string', 'min:8'],
+            'status' => ['sometimes', 'boolean'],
+        ], [
+            'schema_name.regex' => 'Schema must start with a letter and use only lowercase letters, numbers, and underscores.',
+        ]);
+
+        $data['status'] = $request->boolean('status', true);
+
+        $tenant = $this->tenants->createTenant($data);
+
+        return redirect()
+            ->route('admin.tenants.show', $tenant)
+            ->with('success', "Tenant [{$tenant->name}] created with schema [{$tenant->schema_name}].");
     }
 
-    /**
-     * Display the specified resource.
-     */
-    public function show(string $id)
+    public function show(Tenant $tenant): View
     {
-        //
+        return view('admin.tenants.show', compact('tenant'));
     }
 
-    /**
-     * Show the form for editing the specified resource.
-     */
-    public function edit(string $id)
+    public function toggleStatus(Tenant $tenant): RedirectResponse
     {
-        //
-    }
+        if ($tenant->isActive()) {
+            $tenant->deactivate();
+            $message = "Tenant [{$tenant->name}] has been deactivated.";
+        } else {
+            $tenant->activate();
+            $message = "Tenant [{$tenant->name}] has been activated.";
+        }
 
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(Request $request, string $id)
-    {
-        //
-    }
-
-    /**
-     * Remove the specified resource from storage.
-     */
-    public function destroy(string $id)
-    {
-        //
+        return back()->with('success', $message);
     }
 }
