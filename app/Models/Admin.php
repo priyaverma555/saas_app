@@ -10,6 +10,11 @@ class Admin extends Authenticatable
 {
     use HasFactory, Notifiable;
 
+    /**
+     * Always resolve from the central schema, even when tenant search_path is active.
+     */
+    protected $table = 'public.admins';
+
     protected $fillable = [
         'name',
         'email',
